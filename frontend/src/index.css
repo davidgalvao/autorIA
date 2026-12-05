@@ -1,0 +1,10 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer base {
+  :root {
+    --autoria-neutral-50: #fafafa;
+    --autoria-accent-600: #2563eb;
+  }
+}
