@@ -41,15 +41,36 @@ from src.application.roteirizacao.use_cases import (
     ProximaUnidadePendente,
 )
 
+# Casos de uso de EstudioEscrita.
+from src.application.estudio_escrita.prompt_engine import PromptEngine
+from src.application.estudio_escrita.use_cases import (
+    GerarUnidade,
+    ProximaUnidadePendente as EstudioProximaUnidadePendente,
+    RevisarTrecho,
+    listar_modelos,
+)
+from src.domain.estudio_escrita.entities import QualityGateResultado, SessaoEscrita
+from src.domain.estudio_escrita.excecoes import UnidadeNaoEncontrada
+from src.domain.estudio_escrita.quality_gate import QualityGate
+from src.domain.estudio_escrita.ports import (
+    IPortoBuscaSemantica,
+    IPortoGeradorTextoStreaming,
+    IPortoQualityGate,
+    IPortoRevisaoCirurgica,
+    IPortoRepositorioUnidadesGeradas,
+)
+
 # Routers de entrada (entrypoints).
 from src.entrypoints.fastapi.routers.health import router as health_router
 from src.entrypoints.fastapi.routers.bibliotecaria import router as bibliotecaria_router
 from src.entrypoints.fastapi.routers.roteirizacao import router as roteirizacao_router
+from src.entrypoints.fastapi.routers.estudio_escrita import router as estudio_escrita_router
 
 # Adaptadores de infraestrutura.
 from src.infrastructure.filesystem.roteiro_adapter import RoteiroArquivoAdapter
 from src.infrastructure.filesystem.serializador import SerializadorUnidadeYamlMd
 from src.infrastructure.filesystem.validador import ValidadorEstruturaUnidade
+from src.infrastructure.filesystem.gerado_adapter import GeradoArquivoAdapter
 
 
 # ---------------------------------------------------------------------------
@@ -214,10 +235,85 @@ def _criar_app() -> FastAPI:
         porto_leitor=roteiro_adapter
     )
 
+    # ------------------------------------------------------------------
+    # Casos de uso de EstudioEscrita (streaming SSE + quality gate).
+    # ------------------------------------------------------------------
+    class _EstudioLeitorAdapter:
+        """Adapta RoteiroArquivoAdapter (ler_unidade com capitulo_id) para a
+        interface de EstudioEscrita (ler_unidade(roteiro_id, unidade_id))."""
+
+        def __init__(self, roteiro_adapter):
+            self._ra = roteiro_adapter
+
+        def ler_unidade(self, roteiro_id: str, unidade_id: str):
+            from src.domain.roteirizacao.excecoes import RoteiroNaoEncontrado
+            try:
+                capitulos = self._ra.ler_capitulos(roteiro_id) or []
+            except RoteiroNaoEncontrado:
+                raise UnidadeNaoEncontrada(
+                    f"unidade nao encontrada: {unidade_id} no roteiro {roteiro_id}"
+                )
+            for cap in capitulos:
+                cap_id = cap.get("capitulo_id") or cap.get("id")
+                try:
+                    unidade = self._ra.ler_unidade(roteiro_id, cap_id, unidade_id)
+                except Exception:
+                    continue
+                if unidade is not None:
+                    return unidade
+            raise UnidadeNaoEncontrada(
+                f"unidade nao encontrada: {unidade_id} no roteiro {roteiro_id}"
+            )
+
+    gerador_stub = type(
+        "_NIMGeradorStub",
+        (),
+        {
+            "gerar_streaming": staticmethod(
+                lambda unidade_id, prompt, modelo: iter([])
+            )
+        },
+    )()
+
+    gerar_unidade = GerarUnidade(
+        porto_gerador=gerador_stub,
+        porto_qualidade=QualityGate(),
+        porta_busca=type(
+            "_BuscaStub",
+            (),
+            {
+                "buscar_trechos": staticmethod(
+                    lambda consulta, temas_busca, limite=5: []
+                )
+            },
+        )(),
+        porto_repositorio=GeradoArquivoAdapter(
+            diretorio_raiz=settings.get("ROTEIROS_DIR", "./dados/roteiros")
+        ),
+        prompt_engine=PromptEngine(),
+        leitor_roteiro=_EstudioLeitorAdapter(roteiro_adapter),
+        modelos_opcoes=[o.strip() for o in settings.get("NVIDIA_WRITER_OPTIONS", "").split(",") if o.strip()],
+    )
+
+    revisar_trecho = RevisarTrecho(
+        porto_revisao=type(
+            "_RevisaoStub",
+            (),
+            {"revisar": staticmethod(lambda trecho, comando, contexto: {
+                "sugestao": "", "texto_antes": "", "texto_depois": ""
+            })},
+        )()
+    )
+
+    proxima_unidade_pendente_estudio = EstudioProximaUnidadePendente(
+        porto_leitor=roteiro_adapter
+    )
+
     # 5. Routers de entrada.
     app.include_router(health_router)
     app.include_router(bibliotecaria_router)
     app.include_router(roteirizacao_router)
+    app.include_router(estudio_escrita_router, prefix="/api/estudio")
 
     # Expõe casos de uso, settings e repositorio no estado da app.
     app.state.settings = settings
@@ -237,6 +333,11 @@ def _criar_app() -> FastAPI:
     app.state.atualizar_unidade = atualizar_unidade
     app.state.excluir_unidade = excluir_unidade
     app.state.proxima_unidade_pendente = proxima_unidade_pendente
+
+    # Estado de EstudioEscrita.
+    app.state.uc_gerar_unidade = gerar_unidade
+    app.state.uc_revisar_trecho = revisar_trecho
+    app.state.uc_proxima_unidade = proxima_unidade_pendente_estudio
 
     return app
 
