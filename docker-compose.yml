@@ -1,0 +1,80 @@
+services:
+  qdrant:
+    image: qdrant/qdrant:v1.13.0
+    container_name: autoria-qdrant
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:6333:6333"   # APENAS loopback; nunca 0.0.0.0
+    volumes:
+      - qdrant_storage:/qdrant/storage
+    networks:
+      - rede_autoria
+    healthcheck:
+      # A imagem oficial qdrant/qdrant nao disponibiliza curl; usamos bash + /dev/tcp
+      # para validar que a porta 6333 esta respondendo (apenas loopback).
+      test: ["CMD-SHELL", "bash -c 'exec 3<>/dev/tcp/127.0.0.1/6333'"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 30s
+
+  backend:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    container_name: autoria-backend
+    restart: unless-stopped
+    depends_on:
+      qdrant:
+        condition: service_healthy
+    ports:
+      - "127.0.0.1:8000:8000"   # APENAS loopback
+    volumes:
+      - ./dados:/app/dados:rw
+    env_file:
+      - .env
+    environment:
+      - QDRANT_HOST=qdrant        # nome do serviço na rede Docker interna
+      - QDRANT_PORT=6333
+      - QDRANT_COLLECTION=bibliotecaria_obras
+      - PYTHONUNBUFFERED=1
+    networks:
+      - rede_autoria
+    healthcheck:
+      test: ["CMD", "curl", "-sf", "http://127.0.0.1:8000/healthz"]
+      interval: 15s
+      timeout: 5s
+      retries: 10
+      start_period: 40s
+
+  frontend:
+    build:
+      context: ./frontend
+      dockerfile: Dockerfile
+    container_name: autoria-frontend
+    restart: unless-stopped
+    depends_on:
+      backend:
+        condition: service_healthy
+    ports:
+      - "127.0.0.1:5173:5173"   # Vite dev server, APENAS loopback
+    volumes:
+      - frontend_node_modules:/app/node_modules
+    environment:
+      - VITE_API_BASE_URL=http://127.0.0.1:8000
+    networks:
+      - rede_autoria
+    healthcheck:
+      test: ["CMD", "curl", "-sf", "http://127.0.0.1:5173/"]
+      interval: 15s
+      timeout: 5s
+      retries: 15
+      start_period: 40s
+
+networks:
+  rede_autoria:
+    driver: bridge
+
+volumes:
+  qdrant_storage:
+  frontend_node_modules:
