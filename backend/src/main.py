@@ -28,10 +28,28 @@ from src.application.bibliotecaria.use_cases import (
     ReindexarAcervo,
     ExcecaoDominio,
 )
+from src.application.roteirizacao.use_cases import (
+    AtualizarUnidade,
+    CriarCapitulo,
+    CriarRoteiro,
+    CriarUnidade,
+    ExcluirUnidade,
+    LerCapitulo,
+    LerRoteiro,
+    LerUnidade,
+    ListarRoteiros,
+    ProximaUnidadePendente,
+)
 
 # Routers de entrada (entrypoints).
 from src.entrypoints.fastapi.routers.health import router as health_router
 from src.entrypoints.fastapi.routers.bibliotecaria import router as bibliotecaria_router
+from src.entrypoints.fastapi.routers.roteirizacao import router as roteirizacao_router
+
+# Adaptadores de infraestrutura.
+from src.infrastructure.filesystem.roteiro_adapter import RoteiroArquivoAdapter
+from src.infrastructure.filesystem.serializador import SerializadorUnidadeYamlMd
+from src.infrastructure.filesystem.validador import ValidadorEstruturaUnidade
 
 
 # ---------------------------------------------------------------------------
@@ -142,6 +160,14 @@ def _criar_app() -> FastAPI:
     )
     qdrant.criar_indices_matchtext(["autor", "obra", "area_conhecimento", "tema"])
 
+    # ------------------------------------------------------------------
+    # Adaptadores de infraestrutura do contexto Roteirizacao (filesystem).
+    # ------------------------------------------------------------------
+    diretorio_roteiros = settings.get("ROTEIROS_DIR", "./dados/roteiros")
+    roteiro_adapter = RoteiroArquivoAdapter(diretorio_raiz=diretorio_roteiros)
+    serializador_unidade = SerializadorUnidadeYamlMd()
+    validador_unidade = ValidadorEstruturaUnidade()
+
     # 4. Casos de uso injetados com as portas.
     analisar_pdf = AnalisarObraPrevia(
         pdf_extractor=pdf_extractor,
@@ -161,9 +187,37 @@ def _criar_app() -> FastAPI:
         pdf_extractor=pdf_extractor,
     )
 
+    # Casos de uso de Roteirizacao.
+    criar_roteiro = CriarRoteiro(
+        porto_leitor=roteiro_adapter, porto_escritor=roteiro_adapter
+    )
+    listar_roteiros = ListarRoteiros(porto_leitor=roteiro_adapter)
+    ler_roteiro = LerRoteiro(porto_leitor=roteiro_adapter)
+    criar_capitulo = CriarCapitulo(porto_escritor=roteiro_adapter)
+    ler_capitulo = LerCapitulo(porto_leitor=roteiro_adapter)
+    criar_unidade = CriarUnidade(
+        porto_escritor=roteiro_adapter,
+        porto_serializador=serializador_unidade,
+        porto_validador=validador_unidade,
+    )
+    ler_unidade = LerUnidade(porto_leitor=roteiro_adapter)
+    atualizar_unidade = AtualizarUnidade(
+        porto_escritor=roteiro_adapter,
+        porto_serializador=serializador_unidade,
+        porto_validador=validador_unidade,
+        porto_leitor=roteiro_adapter,
+    )
+    excluir_unidade = ExcluirUnidade(
+        porto_escritor=roteiro_adapter, porto_leitor=roteiro_adapter
+    )
+    proxima_unidade_pendente = ProximaUnidadePendente(
+        porto_leitor=roteiro_adapter
+    )
+
     # 5. Routers de entrada.
     app.include_router(health_router)
     app.include_router(bibliotecaria_router)
+    app.include_router(roteirizacao_router)
 
     # Expõe casos de uso, settings e repositorio no estado da app.
     app.state.settings = settings
@@ -171,6 +225,18 @@ def _criar_app() -> FastAPI:
     app.state.catalogar_obra = catalogar_obra
     app.state.reindexar_acervo = reindexar_acervo
     app.state.arquivo_fake = arquivo_port
+
+    # Estado de Roteirizacao.
+    app.state.criar_roteiro = criar_roteiro
+    app.state.listar_roteiros = listar_roteiros
+    app.state.ler_roteiro = ler_roteiro
+    app.state.criar_capitulo = criar_capitulo
+    app.state.ler_capitulo = ler_capitulo
+    app.state.criar_unidade = criar_unidade
+    app.state.ler_unidade = ler_unidade
+    app.state.atualizar_unidade = atualizar_unidade
+    app.state.excluir_unidade = excluir_unidade
+    app.state.proxima_unidade_pendente = proxima_unidade_pendente
 
     return app
 
