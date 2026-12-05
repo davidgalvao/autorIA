@@ -1,0 +1,8 @@
+.env
+dados/qdrant_storage/
+dados/fontes/
+__pycache__/
+*.pyc
+.pytest_cache/
+node_modules/
+dist/
