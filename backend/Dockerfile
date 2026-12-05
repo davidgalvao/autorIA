@@ -18,9 +18,8 @@ RUN pip install --upgrade pip && pip install -r requirements.txt
 
 # Código da aplicação
 COPY src ./src
-COPY .env .env
 
-# Porta vinculada apenas ao loopback via docker-compose (127.0.0.1:8000:8000)
+# Porta vinculada apenas ao loopback via docker-compose (0.0.0.0:8000:8000)
 EXPOSE 8000
 
-CMD ["python", "-m", "uvicorn", "src.main:app", "--host", "127.0.0.1", "--port", "8000"]
+CMD ["python", "-m", "uvicorn", "src.main:app", "--host", "0.0.0.0", "--port", "8000"]
